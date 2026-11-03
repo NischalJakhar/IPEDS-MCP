@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: ipeds-mcp
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python ipeds_server.py
