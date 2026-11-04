@@ -33,23 +33,9 @@ TOPICS: dict[str, str] = {
     "directory": "Institution name, location, sector, control, Carnegie class",
     "institutional-characteristics": "Calendar system, offerings, services",
     "admissions-enrollment": "Applicants, admits, enrolled",
-    "admissions-requirements": "Test scores and admissions requirements",
     "fall-enrollment": "Fall headcount; path: {level_of_study}/[race|age]/[sex]",
     "enrollment-full-time-equivalent": "FTE enrollment; path: {level_of_study}",
-    "fall-retention": "First-year retention rates",
     "grad-rates": "Graduation rates (150% time)",
-    "grad-rates-200pct": "Graduation rates (200% time)",
-    "grad-rates-pell": "Graduation rates by Pell status",
-    "outcome-measures": "Outcome measures for all entering students",
-    "completers": "Number of completers",
-    "academic-year-tuition": "Tuition and fees",
-    "academic-year-room-board-other": "Room, board and other costs",
-    "sfa-grants-and-net-price": "Grant aid and net price",
-    "sfa-ftft": "Aid for first-time, full-time students",
-    "finance": "Revenues and expenditures",
-    "student-faculty-ratio": "Student-to-faculty ratio",
-    "salaries-instructional-staff": "Instructional staff salaries",
-    "academic-libraries": "Library collections and expenses",
 }
 
 STATE_FIPS = {
