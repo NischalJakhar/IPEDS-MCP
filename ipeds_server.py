@@ -27,15 +27,50 @@ mcp = MCPServer(
     instructions="Read-only access to IPEDS college data. Use search_institutions to find a UNITID, then query_ipeds for any topic.",
 )
 
-# Common IPEDS topics on the Urban API. Some require a disaggregation path
-# after the year, e.g. fall-enrollment/2022/undergraduate/race/sex/.
+# Every IPEDS topic on the Urban API (from Urban's endpoint list). Some need extra path
+# parts after the year, passed as `disaggregation`, e.g. fall-enrollment/2024/undergraduate/race/sex/.
+# Urban labels most years by the fall / start of the academic year (2023 = 2023-24).
 TOPICS: dict[str, str] = {
-    "directory": "Institution name, location, sector, control, Carnegie class",
-    "institutional-characteristics": "Calendar system, offerings, services",
-    "admissions-enrollment": "Applicants, admits, enrolled",
-    "fall-enrollment": "Fall headcount; path: {level_of_study}/[race|age]/[sex]",
-    "enrollment-full-time-equivalent": "FTE enrollment; path: {level_of_study}",
-    "grad-rates": "Graduation rates (150% time)",
+    # Directory and characteristics
+    "directory": "Institution name, location, sector, control, Carnegie class. Years 1984-2025",
+    "institutional-characteristics": "Calendar system, offerings, services. Years 1984-2025",
+    # Admissions
+    "admissions-enrollment": "Applicants, admits, enrolled, by sex (sex=99 is total). Years 2001-2024",
+    "admissions-requirements": "Test scores and admissions requirements. Years 1990-2022",
+    # Cost
+    "academic-year-tuition": "Tuition and fees, academic-year programs. Years 1986-2023",
+    "academic-year-tuition-prof-program": "Tuition and fees for professional programs. Years 1986-2023",
+    "academic-year-room-board-other": "Room, board and other costs. Years 1999-2023",
+    "program-year-tuition-cip": "Tuition for program-year programs, by CIP. Years 1987-2023",
+    "program-year-room-board-other": "Room, board and other costs, program-year programs. Years 1999-2023",
+    # Enrollment
+    "fall-enrollment": ("Fall headcount. disaggregation: [level_of_study, 'race', 'sex'] or "
+                        "[level_of_study, 'age', 'sex'] (e.g. 'undergraduate'), or ['residence']. Years 1986-2024"),
+    "enrollment-full-time-equivalent": "FTE enrollment. disaggregation: [level_of_study]. Years 1997-2024",
+    "enrollment-headcount": "12-month unduplicated headcount. disaggregation: [level_of_study]. Years 1996-2024",
+    "enrollment-headcount-detailed": "12-month headcount, detailed. disaggregation: [level_of_study]. Years 1996-2024",
+    "fall-retention": "First-year retention rates. Years 2003-2024",
+    "student-faculty-ratio": "Student-to-faculty ratio. Years 2009-2024",
+    # Financial aid and net price
+    "sfa-grants-and-net-price": "Grant aid and net price, by income level. Years 2008-2021",
+    "sfa-by-living-arrangement": "Aid and cost by living arrangement. Years 2008-2021",
+    "sfa-by-tuition-type": "Aid by in-state / out-of-state tuition. Years 1999-2021",
+    "sfa-all-undergraduates": "Aid for all undergraduates. Years 2007-2021",
+    "sfa-ftft": "Aid for first-time, full-time students. Years 1999-2021",
+    # Graduation and outcomes
+    "grad-rates": "Graduation rates (150% of normal time). Years 1996-2023",
+    "grad-rates-200pct": "Graduation rates (200% of normal time). Years 2007-2023",
+    "grad-rates-pell": "Graduation rates by Pell status. Years 2015-2023",
+    "outcome-measures": "Outcome measures for all entering students. Years 2015-2023",
+    # Completions
+    "completers": "Number of completers. Years 2011-2025",
+    "completions-cip-2": "Degrees awarded by 2-digit program (CIP). Years 1991-2022",
+    "completions-cip-6": "Degrees awarded by 6-digit program (CIP). Years 1983-2023",
+    # Finance, staff, libraries
+    "finance": "Revenues, expenses, endowment (2023 = fiscal year ending 2024). Years 1983-2023",
+    "salaries-instructional-staff": "Instructional staff salaries. Years 1984-2024",
+    "salaries-noninstructional-staff": "Non-instructional staff salaries. Years 2012-2024",
+    "academic-libraries": "Library collections and expenses. Years 2013-2023",
 }
 
 STATE_FIPS = {
@@ -66,6 +101,27 @@ async def _fetch(path: str, params: dict[str, Any], limit: int) -> dict[str, Any
             url = data.get("next")
             pages += 1
     return {"total_matching": total, "returned": min(len(rows), limit), "results": rows[:limit]}
+
+
+def _api_error(e: Exception) -> dict[str, Any]:
+    """Turn a failed request into a readable message instead of a bare tool error."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return {
+            "error": f"Urban Institute API returned {e.response.status_code} for {e.request.url}",
+            "hint": "Check the year is available for this topic and that any "
+                    "required disaggregation path is supplied.",
+        }
+    if isinstance(e, httpx.TimeoutException):
+        reason = "timed out after 60 seconds"
+    elif isinstance(e, httpx.ConnectError):
+        reason = "refused or could not be reached"
+    else:
+        reason = f"failed ({type(e).__name__}: {e})"
+    print(f"[ipeds] upstream request {reason}", flush=True)  # shows in Render logs
+    return {
+        "error": f"The connection to the Urban Institute Education Data API {reason}.",
+        "hint": "The IPEDS data source may be down or blocking this server. Try again later.",
+    }
 
 
 def _state_to_fips(state: str | None) -> int | None:
@@ -106,7 +162,10 @@ async def search_institutions(
     fips = _state_to_fips(state)
     if fips is not None:
         params["fips"] = fips
-    data = await _fetch(f"directory/{year}", params, limit=10_000)
+    try:
+        data = await _fetch(f"directory/{year}", params, limit=10_000)
+    except (httpx.HTTPStatusError, httpx.RequestError) as e:
+        return _api_error(e)
     needle = name.lower()
     keep = ("unitid", "inst_name", "city", "state_abbr", "sector", "inst_control", "url_school")
     matches = [
@@ -120,7 +179,10 @@ async def search_institutions(
 @mcp.tool()
 async def get_institution(unitid: int, year: int = DEFAULT_YEAR) -> dict[str, Any]:
     """Get the full IPEDS directory record for one institution by UNITID."""
-    data = await _fetch(f"directory/{year}", {"unitid": unitid}, limit=1)
+    try:
+        data = await _fetch(f"directory/{year}", {"unitid": unitid}, limit=1)
+    except (httpx.HTTPStatusError, httpx.RequestError) as e:
+        return _api_error(e)
     if not data["results"]:
         return {"error": f"No directory record for unitid {unitid} in {year}."}
     return data["results"][0]
@@ -160,12 +222,8 @@ async def query_ipeds(
         params["fips"] = fips
     try:
         return await _fetch(path, params, limit=limit)
-    except httpx.HTTPStatusError as e:
-        return {
-            "error": f"API returned {e.response.status_code} for {e.request.url}",
-            "hint": "Check the year is available for this topic and that any "
-                    "required disaggregation path is supplied.",
-        }
+    except (httpx.HTTPStatusError, httpx.RequestError) as e:
+        return _api_error(e)
 
 
 @mcp.resource("ipeds://topics")
